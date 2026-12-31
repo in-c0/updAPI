@@ -2,7 +2,7 @@ import { scan } from '../src/scan.mjs';
 import { APIS, loadPair, releasedAt, VERSIONS } from '../src/schemas.mjs';
 
 const $ = (id) => document.getElementById(id);
-const SOURCE = /\.(graphql|gql|[cm]?[jt]sx?|vue|svelte|astro|liquid|py|rb|erb|php|go|java|kt|cs|rs|ex|exs|swift|dart|scala|sh|json|ya?ml|toml|env)$/i;
+const SOURCE = /\.(graphql|gql|[cm]?[jt]sx?|vue|svelte|astro|liquid|py|rb|erb|php|go|java|kt|cs|rs|ex|exs|swift|dart|scala|sh|json|ya?ml|toml)$/i;
 const IGNORED = /(^|\/)(node_modules|vendor|dist|build|\.git|\.next|\.cache|venv|\.venv|coverage)\//;
 // Generated schema copies contain every type name, not the app's own calls.
 const GENERATED = /(\.min\.js|\.lock|-lock\.json|\.d\.ts|schema\.(json|graphql)|\.schema\.json|(^|\/)admin\.types\.ts)$/i;
@@ -44,51 +44,55 @@ const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 const list = (items, render) => el('ol', '', ...items.map((i) => el('li', '', ...render(i))));
 
+const some = (uses) => `${uses.slice(0, 5).map((u) => `${u.file}:${u.line}`).join(', ')}${uses.length > 5 ? ` and ${uses.length - 5} more` : ''}`;
+
+function heading(r, to) {
+  if (r.breaks.length) return ['bad', `${count(r.breaks.length, 'problem')} on ${to}`];
+  if (r.clear && !r.tooLarge.length) return ['ok', `Nothing found that breaks on ${to}`];
+  if (r.checked || r.unread.length) return ['warn', `No problem found in what could be read, but ${count(r.values.length + r.unread.length + r.alreadyInvalid.length + r.tooLarge.length, 'thing needs', 'things need')} a look`];
+  return ['warn', 'No Shopify queries found'];
+}
+
 function show(r, from, to) {
   const out = $('out');
   out.replaceChildren();
   const add = (...n) => out.append(...n);
-  if (!r.checked) {
-    add(el('h2', 'warn', 'No Shopify queries found'), el('p', '', r.unreadable.length
-      ? `${count(r.unreadable.length, 'block')} looked like GraphQL but could not be read.`
-      : `Read ${count(r.files, 'file')}. Nothing in them matched a query or mutation in Shopify's ${from} schema.`));
-  } else {
-    add(r.breaks.length
-      ? el('h2', 'bad', `${count(r.breaks.length, 'problem')} on ${to}`)
-      : el('h2', r.values.length ? 'warn' : 'ok', r.values.length ? `No query fails on ${to}, but check the values you send` : `Nothing found that breaks on ${to}`));
-    add(el('p', 'soft', `Checked ${count(r.checked, 'operation')} in ${count(r.files, 'file')}, ${from} to ${to}.`));
-    if (r.breaks.length) add(list(r.breaks, (b) => [where(b), el('br'), b.message, ...(b.reason ? [el('div', '', `Shopify: ${b.reason}`)] : []), el('div', 'soft', `${APIS[b.api]} API, ${b.operation}`)]));
-    if (r.values.length) add(el('h2', '', 'Check the values you send'), list(r.values, (v) => [
-      where(v), el('br'), ...(v.variable ? [`$${v.variable} accepts ${v.at.split('.')[0]}. `] : []), el('code', '', v.name), `: ${v.kind}.`,
-      ...(v.reason ? [el('div', '', v.reason)] : []),
-      v.uses && el('div', v.uses.length ? 'warn' : 'soft', v.uses.length ? `The name appears at ${v.uses.slice(0, 5).map((u) => `${u.file}:${u.line}`).join(', ')}${v.uses.length > 5 ? ` and ${v.uses.length - 5} more` : ''}.` : 'The name does not appear in the files checked.'),
-    ].filter(Boolean)));
-  }
-  if (r.alreadyInvalid) add(el('p', 'soft', `${count(r.alreadyInvalid, 'operation')} already ${r.alreadyInvalid === 1 ? 'has' : 'have'} errors on ${from}. Only new errors are listed. Check that ${from} is the version you use.`));
-  if (r.checked && r.unreadable.length) add(el('h2', '', 'Could not read'), list(r.unreadable, (u) => [where(u)]));
+  const [colour, title] = heading(r, to);
+  add(el('h2', colour, title), el('p', 'soft', `Checked ${count(r.checked, 'operation')} in ${count(r.files, 'file')}, ${from} to ${to}.`));
+  if (r.breaks.length) add(list(r.breaks, (b) => [where(b), el('br'), b.message, ...(b.reason ? [el('div', '', `Shopify: ${b.reason}`)] : []), el('div', 'soft', `${APIS[b.api]} API, ${b.operation}`)]));
+  if (r.unread.length) add(el('h2', '', 'Could not check'), list(Object.entries(Object.groupBy(r.unread, (u) => u.why)), ([why, places]) => [`${why[0].toUpperCase()}${why.slice(1)}.`, el('br'), el('code', '', some(places))]));
+  if (r.tooLarge.length) add(el('h2', '', 'Too large to read'), list(r.tooLarge, (f) => [el('code', '', f), ' is over 2 MB.']));
+  if (r.values.length) add(el('h2', '', 'Check by hand'), list(r.values, (v) => [
+    where(v), el('br'), v.text,
+    ...(v.reason ? [el('div', '', v.reason)] : []),
+    ...(v.uses ? [el('div', v.uses.length ? 'warn' : 'soft', v.uses.length ? `The name appears at ${some(v.uses)}.` : 'The name does not appear in the files checked.')] : []),
+  ]));
+  if (r.alreadyInvalid.length) add(el('h2', '', `Already invalid on ${from}`), el('p', '', `Only errors new in ${to} are listed as problems. Check that ${from} is the version you use.`), list(r.alreadyInvalid, (a) => [where(a), el('br'), a.message]));
+  if (r.notShopify.length) add(el('p', 'soft', `Not checked, because no field matches Shopify's ${from} schema: ${some(r.notShopify)}.`));
+  if (r.commented.length) add(el('p', 'soft', `Skipped as commented out: ${some(r.commented)}.`));
+  if (r.generated.length) add(el('p', 'soft', `Skipped as generated: ${r.generated.slice(0, 5).join(', ')}${r.generated.length > 5 ? ` and ${r.generated.length - 5} more` : ''}.`));
   if (r.pins.length) {
     const by = Object.groupBy(r.pins, (p) => p.version);
-    add(el('h2', '', 'Version strings in your files'), list(Object.keys(by).sort(), (v) => [el('code', '', v), ` ${by[v].slice(0, 5).map((p) => `${p.file}:${p.line}`).join(', ')}${by[v].length > 5 ? ` and ${by[v].length - 5} more` : ''}`]));
+    add(el('h2', '', 'Version strings in your files'), list(Object.keys(by).sort(), (v) => [el('code', '', v), ` ${some(by[v])}`]));
   }
-  if (r.checked) {
-    const b = el('button', '', 'Download result as JSON');
-    b.onclick = () => {
-      const a = el('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ from, to, ...r }, null, 2)], { type: 'application/json' }));
-      a.download = `shopify-${from}-to-${to}.json`; a.click(); URL.revokeObjectURL(a.href);
-    };
-    add(el('div', 'row', b));
-  }
+  const b = el('button', '', 'Download result as JSON');
+  b.onclick = () => {
+    const a = el('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ from, to, ...r }, null, 2)], { type: 'application/json' }));
+    a.download = `shopify-${from}-to-${to}.json`; a.click(); URL.revokeObjectURL(a.href);
+  };
+  add(el('div', 'row', b));
 }
 
 let last;
-async function run(files) {
-  last = files;
+async function run(picked) {
+  last = picked;
+  const { files, tooLarge = [], generated = [] } = picked;
   const from = $('from').value, to = $('to').value;
   $('status').textContent = `Loading Shopify's ${from} and ${to} schemas`;
   try {
     const [pair, idempotent] = await Promise.all([loadPair(from, to, read), fetch('idempotent.json').then((r) => r.json())]);
-    if (last !== files || from !== $('from').value || to !== $('to').value) return;
-    show(scan(files, pair, idempotent, to), from, to);
+    if (last !== picked || from !== $('from').value || to !== $('to').value) return;
+    show({ ...scan(files, pair, idempotent, to), tooLarge, generated }, from, to);
     $('status').textContent = '';
   } catch (e) {
     $('status').textContent = e.message;
@@ -96,8 +100,14 @@ async function run(files) {
 }
 
 async function readFiles(list) {
-  const wanted = list.filter(({ path, file }) => SOURCE.test(path) && !IGNORED.test(path.slice(path.indexOf('/'))) && !GENERATED.test(path) && file.size < MAX);
-  return Promise.all(wanted.map(async ({ path, file }) => ({ path, text: await file.text() })));
+  const source = list.filter(({ path }) => SOURCE.test(path) && !IGNORED.test(path.slice(path.indexOf('/'))));
+  const written = source.filter(({ path }) => !GENERATED.test(path));
+  const small = written.filter(({ file }) => file.size < MAX);
+  return {
+    files: await Promise.all(small.map(async ({ path, file }) => ({ path, text: await file.text() }))),
+    tooLarge: written.filter((f) => !small.includes(f)).map((f) => f.path),
+    generated: source.filter((f) => !written.includes(f)).map((f) => f.path),
+  };
 }
 
 async function entries(entry, prefix = '') {
@@ -115,8 +125,8 @@ async function entries(entry, prefix = '') {
 
 $('pick').onclick = () => $('folder').click();
 $('folder').onchange = async (e) => { await run(await readFiles([...e.target.files].map((file) => ({ path: file.webkitRelativePath, file })))); e.target.value = ''; };
-$('check').onclick = () => { if ($('paste').value.trim()) run([{ path: 'pasted', text: $('paste').value }]); else $('paste').focus(); };
-$('sample').onclick = () => { $('paste').value = EXAMPLE; run([{ path: 'pasted', text: EXAMPLE }]); };
+$('check').onclick = () => { if ($('paste').value.trim()) run({ files: [{ path: 'pasted', text: $('paste').value }] }); else $('paste').focus(); };
+$('sample').onclick = () => { $('paste').value = EXAMPLE; run({ files: [{ path: 'pasted', text: EXAMPLE }] }); };
 $('drop').ondragover = (e) => { e.preventDefault(); $('drop').classList.add('over'); };
 $('drop').ondragleave = () => $('drop').classList.remove('over');
 $('drop').ondrop = async (e) => {

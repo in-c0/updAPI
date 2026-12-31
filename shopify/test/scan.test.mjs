@@ -20,10 +20,9 @@ mutation {
   }) @idempotent(key: "k") { userErrors { message } }
 }
 """`);
-  assert.equal(r.breaks.length, 1);
-  assert.match(r.breaks[0].message, /compareQuantity/);
-  assert.equal(r.breaks[0].line, 5);
-  assert.match(r.breaks[0].reason, /changeFromQuantity/);
+  const removed = r.breaks.filter((b) => /compareQuantity/.test(b.message));
+  assert.deepEqual(removed.map((b) => b.line), [5]);
+  assert.match(removed[0].reason, /changeFromQuantity/);
 });
 
 test('a removed input field sent through a variable is listed with where its name is used', () => {
@@ -32,7 +31,7 @@ mutation Set($input: InventorySetQuantitiesInput!) { inventorySetQuantities(inpu
 G
 run(Q, input: { ignoreCompareQuantity: true })`);
   assert.equal(r.breaks.length, 0);
-  const v = r.values.find((x) => x.name === 'ignoreCompareQuantity');
+  const v = r.values.find((x) => /ignoreCompareQuantity/.test(x.text));
   assert.deepEqual(v.uses, [{ file: 'stock.rb', line: 4 }]);
 });
 
@@ -44,7 +43,7 @@ test('a removed mutation is reported', () => {
 test('a query that is valid in both versions reports nothing', () => {
   const r = run('shop.ts', 'const q = `#graphql\nquery Shop { shop { name myshopifyDomain } }`');
   assert.equal(r.checked, 1);
-  assert.deepEqual([r.breaks, r.values, r.alreadyInvalid], [[], [], 0]);
+  assert.equal(r.clear, true);
 });
 
 test('an error in a fragment from another file is reported at the fragment', () => {
@@ -62,28 +61,44 @@ test('interpolation and f-string braces do not hide a break', () => {
 
 test('GraphQL for another service is not judged', () => {
   const r = run('gh.js', 'gql`query Repo { repository(owner: "a", name: "b") { id } }`');
-  assert.deepEqual([r.checked, r.notShopify], [0, 1]);
+  assert.deepEqual([r.checked, r.notShopify.length], [0, 1]);
 });
 
 test('ordinary code with the same keywords is not mistaken for GraphQL', () => {
   const r = run('x.js', 'function query(a) { return a }\nconst mutation = (x) => { go(x) }\nif (query) { fragment() }');
-  assert.deepEqual([r.checked, r.unreadable.length], [0, 0]);
+  assert.deepEqual([r.checked, r.unread.length], [0, 0]);
 });
 
 const REFUND = (directive) => `mutation R($input: RefundInput!) {\n  refundCreate(input: $input) ${directive} { userErrors { message } }\n}`;
+const SHOP = 'query Shop { shop { name } }\n';
 
-test('a refund without an idempotency key is reported although the schema accepts it', () => {
+test('a refund without an idempotency key is a problem although validation accepts it', () => {
   const r = run('refund.graphql', REFUND(''));
   assert.deepEqual(r.breaks.map((b) => [b.line, b.kind]), [[2, 'runtime']]);
 });
 
-test('a refund with a key, or with one that may be added at runtime, is not reported', () => {
-  assert.deepEqual(run('refund.graphql', REFUND('@idempotent(key: "a")')).breaks, []);
-  assert.deepEqual(run('refund.js', REFUND('${directive}')).breaks, []);
+test('a key that is missing or empty is a problem, a real one is not', () => {
+  assert.equal(run('a.graphql', REFUND('@idempotent')).breaks.length, 1);
+  assert.equal(run('a.graphql', REFUND('@idempotent(key: "")')).breaks.length, 1);
+  assert.equal(run('a.graphql', REFUND('@idempotent(key: "a")')).clear, true);
 });
 
-test('the key is not demanded for versions before Shopify required it', () => {
-  assert.deepEqual(scanAll([{ path: 'refund.graphql', text: REFUND('') }], '2026-01').breaks, []);
+test('a directive filled in at runtime is not called a problem and not called clear', () => {
+  const r = run('refund.js', REFUND('${directive}'));
+  assert.deepEqual(r.breaks, []);
+  assert.equal(r.clear, false);
+});
+
+test('an interpolation elsewhere in the query does not hide a missing key', () => {
+  const r = run('a.js', 'gql`mutation { refundCreate(input: $i) { refund { refundLineItems(first: 1) { ${LINES} { id } } } } }`');
+  assert.equal(r.breaks.length, 1);
+});
+
+test('on 2026-04, where Shopify\'s sources disagree, a missing key is listed to check', () => {
+  const r = scanAll([{ path: 'refund.graphql', text: REFUND('') }], '2026-04');
+  assert.deepEqual(r.breaks, []);
+  assert.match(r.values[0].text, /2026-04.*2026-07/);
+  assert.equal(scanAll([{ path: 'refund.graphql', text: REFUND('') }], '2026-01').clear, true);
 });
 
 test('Shopify names 17 mutations in its changelog and all are covered', () => {
@@ -91,8 +106,68 @@ test('Shopify names 17 mutations in its changelog and all are covered', () => {
   assert.deepEqual(named.filter((n) => idempotent[n] !== '2026-04'), []);
 });
 
-test('an inventory adjustment that never mentions changeFromQuantity is listed', () => {
-  const text = 'mutation A($input: InventoryAdjustQuantitiesInput!) { inventoryAdjustQuantities(input: $input) @idempotent(key: "k") { userErrors { message } } }';
-  assert.ok(run('a.graphql', text).values.some((v) => v.name === 'changeFromQuantity'));
-  assert.deepEqual(run('a.graphql', `${text}\n# changeFromQuantity: null`).values, []);
+// Each of these sits next to a valid query and once produced an all-clear.
+for (const [what, path, text] of [
+  ['a parenthesis in a comment', 'a.graphql', 'mutation R($input: RefundInput!) {\n  # 1) refund the order\n  refundCreate(input: $input) { userErrors { message } }\n}'],
+  ['a parenthesis in a string', 'a.graphql', 'mutation { refundCreate(input: {orderId: "1", note: "a) b"}) { userErrors { message } } }'],
+  ['an interpolated operation name', 'a.js', 'const q = `mutation Refund${s}($input: RefundInput!) { refundCreate(input: $input) { userErrors { message } } }`'],
+  ['a fragment on Mutation', 'a.graphql', 'mutation R($input: RefundInput!) { ...F }\nfragment F on Mutation { refundCreate(input: $input) { userErrors { message } } }'],
+]) test(`a refund with no key is a problem despite ${what}`, () => {
+  const r = run(path, SHOP + text);
+  assert.equal(r.breaks.length, 1);
+  assert.match(r.breaks[0].message, /refundCreate/);
+});
+
+for (const [what, path, text] of [
+  ['a %s placeholder', 'a.py', 'Q = "mutation { refundCreate(input: %s) { userErrors { message } } }" % x'],
+  ['a %s operation name', 'a.py', 'Q = "mutation %s { refundCreate(input: $i) { userErrors { message } } }" % x'],
+  ['string concatenation', 'a.js', 'const q = "mutation { refundCreate(" + args + ") { userErrors { message } } }"'],
+  ['concatenation that splits the operation', 'a.js', 'const q = "mutation {" + "refundCreate(input: $i)" + "{ userErrors { message } } }"'],
+  ['a body with no keyword', 'a.js', 'const body = `refundCreate(input: $i) { userErrors { message } }`'],
+  ['a block that never closes', 'a.js', 'const q = "mutation { refundCreate(input: $i) {" + rest'],
+]) test(`${what} is never an all-clear`, () => {
+  const r = run(path, SHOP + text);
+  assert.equal(r.checked >= 1, true);
+  assert.equal(r.clear, false);
+  assert.ok(r.unread.length);
+});
+
+test('a fragment that is not in the files is never an all-clear', () => {
+  const r = run('a.graphql', 'query { shop { ...Elsewhere } }');
+  assert.match(r.unread[0].why, /Elsewhere/);
+  assert.equal(r.clear, false);
+});
+
+test('commented-out mutations are skipped and counted', () => {
+  for (const text of ['// mutation { refundCreate(input: $i) { userErrors { message } } }', '/*\nmutation {\n refundCreate(input: $i) { userErrors { message } }\n}\n*/', '# mutation { refundCreate(input: $i) { userErrors { message } } }']) {
+    const r = run('a.js', `${SHOP}${text}`);
+    assert.deepEqual([r.breaks.length, r.unread.length, r.commented.length], [0, 0, 1], text);
+  }
+});
+
+test('a glob does not turn the rest of the file into a comment', () => {
+  assert.equal(run('a.js', `const g = "src/**/*.ts";\n${REFUND('')}`).breaks.length, 1);
+});
+
+const ADJUST = 'mutation A($input: InventoryAdjustQuantitiesInput!) { inventoryAdjustQuantities(input: $input) @idempotent(key: "k") { userErrors { message } } }';
+test('changeFromQuantity in a variable is always listed, and a TODO does not count as using it', () => {
+  const r = run('a.js', `gql\`${ADJUST}\`\n// TODO changeFromQuantity`);
+  const v = r.values.find((x) => /changeFromQuantity/.test(x.text));
+  assert.deepEqual(v.uses, []);
+  assert.equal(run('a.js', `gql\`${ADJUST}\`\nsend({ changeFromQuantity: null })`).values[0].uses.length, 1);
+});
+
+const INLINE = (extra) => `mutation { inventoryAdjustQuantities(input: {name: "available", reason: "correction", changes: [{delta: 1, inventoryItemId: "1", locationId: "2"${extra}}]}) @idempotent(key: "k") { userErrors { message } } }`;
+test('changeFromQuantity left out of a written-out value is a problem', () => {
+  assert.equal(run('a.graphql', INLINE('')).breaks.length, 1);
+  assert.equal(run('a.graphql', INLINE(', changeFromQuantity: null')).clear, true);
+});
+
+test('productVariantsBulkUpdate is covered when the app adjusts stock with it', () => {
+  const inline = (extra) => `mutation { productVariantsBulkUpdate(productId: "1", variants: [{id: "2", quantityAdjustments: [{locationId: "3", adjustment: 1${extra}}]}]) { userErrors { message } } }`;
+  assert.equal(run('a.graphql', inline('')).breaks.length, 1);
+  assert.equal(run('a.graphql', inline(', changeFromQuantity: 4')).breaks.length, 0);
+  const bulk = 'mutation B($v: [ProductVariantsBulkInput!]!) { productVariantsBulkUpdate(productId: "1", variants: $v) { userErrors { message } } }';
+  assert.equal(run('a.js', `gql\`${bulk}\`\nsend({ quantityAdjustments: [] })`).values.length, 1);
+  assert.equal(run('a.js', `gql\`${bulk}\``).clear, true);
 });

@@ -8,7 +8,7 @@
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#fbfbfa,#161716);--ink:light-dark(#1b1d1c,#e9ebe9);--soft:light-dark(#5b615e,#a3aaa6);--line:light-dark(#d9dcda,#343836);--bad:light-dark(#a8261c,#ff8d80);--warn:light-dark(#805300,#eebb5c);--ok:light-dark(#17663d,#74d19d);--key:light-dark(#0b57a4,#8cc1ff)}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+body{margin:0;overflow-wrap:anywhere;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
 main{max-width:860px;margin:0 auto;padding:28px 18px 64px}
 h1{font-size:1.6rem;line-height:1.2;margin:0 0 8px;letter-spacing:-.01em}
 h2{font-size:1.1rem;margin:32px 0 8px}
@@ -36,7 +36,7 @@ summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var
 <main>
 <h1>Which of your Shopify GraphQL queries stop working in the next API version?</h1>
 <p>Choose your app's folder or paste a query. Each one is checked against both versions of Shopify's schema, and you get the file and line of everything that breaks. Your code stays in this browser tab.</p>
-<p>It also checks a rule that schema validation and codegen do not show: from 2026-04, <a href="https://shopify.dev/changelog/posts/making-idempotency-mandatory-for-inventory-adjustments-and-refund-mutations">refunds and stock changes need an <code>@idempotent</code> key</a>. An app left on a retired version is <a href="https://shopify.dev/docs/api/usage/versioning">answered by the oldest version Shopify still serves</a>, so this can reach you without a deploy.</p>
+<p>It also checks a rule that GraphQL validation does not catch: refunds and stock changes <a href="https://shopify.dev/changelog/posts/making-idempotency-mandatory-for-inventory-adjustments-and-refund-mutations">need an <code>@idempotent</code> key</a>. Shopify's changelog says from 2026-04. Its <a href="https://shopify.dev/docs/api/admin-graphql/2026-07/mutations/refundCreate">current reference</a> says from 2026-07. This page counts a missing key as a problem from 2026-07 and as something to check on 2026-04.</p>
 <fieldset>
 <label><span>Version you use now</span><select id="from"></select></label>
 <label><span>Version you are moving to</span><select id="to"></select></label>
@@ -53,7 +53,8 @@ summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var
 </div>
 <section id="out" aria-live="polite"></section>
 <h2>What this can miss</h2>
-<p>It finds queries written out in source files, in any language. It does not see queries assembled at runtime, REST calls, webhook payloads, or changes in behaviour that leave the schema alone. Nothing is sent to a store, so results follow Shopify's published schemas and changelog. It cannot read the values you send in variables, so it lists the ones to look at by hand.</p>
+<p>It finds queries written out in source files, in most languages. It does not see queries assembled at runtime, REST calls, webhook payloads, or changes in behaviour that leave the schema alone. It cannot read the values you send in variables, so it lists the ones to look at by hand. It leaves out node_modules, build folders and generated files.</p>
+<p>Nothing is sent to a store, so results follow what Shopify publishes. In January 2026 <a href="https://community.shopify.dev/t/idempotency-directive-not-required-or-preventing-duplicate-inventoryadjustquantities-requests/28236">Shopify staff said</a> the key rule was reaching stores in batches, so a store may have accepted a call without one.</p>
 <details id="all"><summary>Every breaking change between these versions</summary><ul id="changes"></ul></details>
 <p class="soft">Schemas come from <a href="https://www.npmjs.com/package/@shopify/dev-mcp">@shopify/dev-mcp</a>, published by Shopify under the ISC licence. <a href="changes.json">Changes as JSON</a> · <a href="https://github.com/in-c0/updAPI/tree/main/shopify">Source</a> · <a href="https://github.com/in-c0/updAPI/issues">Report a wrong result</a>. Not affiliated with Shopify.</p>
 </main>
