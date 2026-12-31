@@ -204,3 +204,9 @@ test('a mutation written with a query builder is listed, a response type is not'
   assert.equal(run('a.ts', `${SHOP}client.mutation({ refundCreate: { __args: { input }, userErrors: { message: true } } })`).clear, false);
   assert.equal(run('a.ts', `${SHOP}type R = { refundCreate: { userErrors: { message: string }[] } }`).clear, true);
 });
+
+test('a key filled in at runtime inside quotes counts as a key', () => {
+  const keyed = (key) => run('a.js', `const q = \`${REFUND(`@idempotent(key: "${key}")`)}\``).breaks.length;
+  assert.equal(keyed('${id}'), 0);
+  assert.equal(keyed('  '), 1);
+});

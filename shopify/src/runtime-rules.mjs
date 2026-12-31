@@ -28,10 +28,11 @@ function calls({ def }) {
 }
 const at = (block, node) => ({ file: block.file, line: block.line + node.loc.startToken.line - 1 });
 
-function hasKey(call) {
+function hasKey(call, raw) {
   const key = call.directives.find((d) => d.name.value === 'idempotent')?.arguments.find((a) => a.name.value === 'key')?.value;
   if (!key || key.kind === Kind.NULL) return false;
-  return key.kind !== Kind.STRING || key.value.trim() !== '';
+  // A key such as "${id}" is blank once its filled-in part is removed for parsing.
+  return key.kind !== Kind.STRING || key.value.trim() !== '' || /[$#]\{/.test(raw.slice(key.loc.start, key.loc.end));
 }
 
 /** Is something filled in between this call's arguments and its selection, where a directive would go? */
@@ -79,7 +80,7 @@ export function runtimeRules(block, idempotent, schema, to, uses) {
     const nth = seen[name] = (seen[name] ?? -1) + 1;
     const where = at(block, call);
 
-    if (idempotent[name] <= to && !hasKey(call)) {
+    if (idempotent[name] <= to && !hasKey(call, block.raw)) {
       if (directiveFilledIn(block.raw, name, nth)) unread.push({ ...where, why: `the directive on ${name} is filled in at runtime, so its @idempotent key could not be checked` });
       else if (agreed) breaks.push({ ...where, kind: 'runtime', message: `${name} has no @idempotent key. Shopify requires one on ${to}, and validation does not catch it.` });
       else checks.push({ ...where, at: `${name}.@idempotent`, text: `${name} has no @idempotent key. ${DISPUTED}` });
