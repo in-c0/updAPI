@@ -109,6 +109,9 @@ export function scan(files, schemas, idempotent, to) {
     });
   }
 
+  const isRoot = (name) => Object.values(schemas).some((s) => s.from.getQueryType().getFields()[name]);
+  unread.splice(0, unread.length, ...unread.filter((u) => !u.root || isRoot(u.root)));
+
   const cache = new Map();
   const uses = (name) => {
     if (!cache.has(name)) {
@@ -121,7 +124,8 @@ export function scan(files, schemas, idempotent, to) {
 
   // A mutation with a rule, written somewhere no query could be read, must not pass unseen.
   for (const name of new Set([...Object.keys(idempotent), ...Object.keys(FROM_QUANTITY)])) {
-    const call = new RegExp(`(?<![\\w.])${name}\\s*\\(`, 'g');
+    // The second form is a query builder: `refundCreate: { __args: ... }` or `refundCreate: [{ ... }, ...]`.
+    const call = new RegExp(`(?<![\\w.])${name}(?:\\s*\\(|["']?\\s*:\\s*(?:\\[|\\{\\s*["']?__))`, 'g');
     for (const { path, text } of files) for (const m of text.matchAll(call)) {
       if (ranges.get(path).some(([a, b]) => m.index >= a && m.index < b) || isCommented(text, m.index)) continue;
       if (/\b(function|def|async|func|fn)\s+$/.test(text.slice(Math.max(0, m.index - 20), m.index))) continue;
@@ -157,6 +161,7 @@ export function scan(files, schemas, idempotent, to) {
     if (options.length || !rootFields(parts).length) {
       for (const name of missing) unread.push({ file: b.file, line: b.line, why: `the fragment ${name} was not found in these files` });
     }
+    if (!options.length && b.short) continue;
     if (!options.length) { notShopify.push({ file: b.file, line: b.line }); continue; }
     checked++;
     const { api, s, before } = options[0];

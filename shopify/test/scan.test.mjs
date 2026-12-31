@@ -171,3 +171,36 @@ test('productVariantsBulkUpdate is covered when the app adjusts stock with it', 
   assert.equal(run('a.js', `gql\`${bulk}\`\nsend({ quantityAdjustments: [] })`).values.length, 1);
   assert.equal(run('a.js', `gql\`${bulk}\``).clear, true);
 });
+
+const NO_KEY = 'mutation R($i: RefundInput!) { refundCreate(input: $i) { userErrors { message } } }';
+
+test('a finished comment or a private field before a query does not hide it', () => {
+  for (const before of ['/* GraphQL */ `', 'x;\n/* refund */ const q = `', 'class A {\n  #refund = `']) {
+    assert.equal(run('a.js', `${before}${NO_KEY}\``).breaks.length, 1, before);
+  }
+  assert.equal(run('a.js', `/* old\n${NO_KEY} */`).commented.length, 1);
+});
+
+test('a query without a keyword is checked', () => {
+  const r = run('a.js', `${SHOP}const q = \`#graphql\n{ deliveryProfiles(first: 1) { nodes { legacyMode } } }\``);
+  assert.deepEqual(r.breaks.map((b) => b.line), [3]);
+  assert.equal(run('a.graphql', '# list\n{\n  shop { name }\n}').clear, true);
+  assert.equal(run('a.rb', 'Q = <<~GQL\n  {\n    deliveryProfiles(first: 1) { nodes { legacyMode } }\n  }\nGQL').breaks.length, 1);
+  assert.equal(run('a.js', `${SHOP}const q = "{ shop(" + x + "{ name } }"`).clear, false);
+});
+
+test('other text that starts with a brace is not reported', () => {
+  const r = run('a.js', `${SHOP}const css = '{ color { red } }'; const f = "a" + '{ thing(' ; if (x === 'y') { call(1) }`);
+  assert.equal(r.clear, true);
+  assert.equal(r.notShopify.length, 0);
+});
+
+test('a mutation sent as text inside a bulk operation is checked', () => {
+  const r = run('bulk.graphql', `mutation {\n  bulkOperationRunMutation(\n    mutation: "${NO_KEY}", stagedUploadPath: "x") { userErrors { message } }\n}`);
+  assert.deepEqual(r.breaks.map((b) => [b.line, /refundCreate/.test(b.message)]), [[3, true]]);
+});
+
+test('a mutation written with a query builder is listed, a response type is not', () => {
+  assert.equal(run('a.ts', `${SHOP}client.mutation({ refundCreate: { __args: { input }, userErrors: { message: true } } })`).clear, false);
+  assert.equal(run('a.ts', `${SHOP}type R = { refundCreate: { userErrors: { message: string }[] } }`).clear, true);
+});

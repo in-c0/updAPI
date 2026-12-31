@@ -1,12 +1,15 @@
 // Finds GraphQL operations and fragments inside source files of any language.
 // It looks for the GraphQL keyword and matches braces, so it does not need a parser per language.
 // Anything that looks like GraphQL but cannot be read is returned in `unread`: a caller must never treat it as clean.
-import { parse, Source } from 'graphql';
+import { parse, Source, visit } from 'graphql';
 
 const NAME = String.raw`(?:\w|\$\{[^}]*\}|#\{[^}]*\}|%s|%\(\w+\)s)+`;
 const START = new RegExp(String.raw`(?<![\w.$-])(query|mutation|subscription|fragment)\b(?:\s+${NAME})?(?:\s+on\s+[A-Za-z_]\w*)?\s*(?=[({@])`, 'g');
 const HOST_KEYWORD = /\b(function|class|interface|enum|type|struct|def|fn|func|extends|implements|new|async|get|set|static)\s*\*?\s*$/;
-const COMMENT_LINE = /^\s*(\/\/|#(?!\s*graphql|\{)|\*|--|<!--|\/\*(?!\s*graphql))/i;
+// A query without a keyword, `{ shop { name } }`, right after an opening quote, a heredoc marker or the start of the file.
+const SHORT = /(?<=(?:^|["'`]|<<[~-]?["']?\w+["']?[^\n]*\n)(?:\s|#[^\n]*\n|\/\*\s*graphql\s*\*\/)*)\{\s*(?:#[^\n]*\n\s*)*(?:__typename\s+)?(?:\w+\s*:\s*)?([A-Za-z_]\w*)\s*[({]/gi;
+// `#name =` is a private field in JavaScript, not a comment.
+const COMMENT_LINE = /^\s*(\/\/|#(?!\s*graphql|\{|\w+\s*=)|\*|--|<!--(?!.*-->)|\/\*(?!\s*graphql|.*\*\/))/i;
 
 export const lineAt = (text, index) => text.slice(0, index).split('\n').length;
 const linePrefix = (text, index) => text.slice(text.lastIndexOf('\n', index - 1) + 1, index);
@@ -104,6 +107,17 @@ function looksLikeGraphQL(text, m) {
   return rest[0] !== '(' || /^\(\s*(?:#[^\n]*\s*)*[$%#]/.test(rest);
 }
 
+/** Queries sent as text inside another query, as bulkOperationRunMutation does. */
+function inside(file, line, def) {
+  const found = [];
+  visit(def, { StringValue(node) {
+    if (!node.value.includes('{')) return;
+    const inner = extract(file, node.value), by = line + node.loc.startToken.line - 2;
+    for (const list of [inner.blocks, inner.unread]) for (const x of list) found.push({ ...x, line: x.line + by });
+  } });
+  return found;
+}
+
 export function extract(file, text) {
   const blocks = [], unread = [], commented = [], ranges = [];
   START.lastIndex = 0;
@@ -124,12 +138,21 @@ export function extract(file, text) {
       commented.push({ file, line });
     } else if (def) {
       blocks.push({ file, line, def, raw: found.raw });
+      for (const x of inside(file, line, def)) (x.def ? blocks : unread).push(x);
       if (/[$#]\{/.test(found.raw.slice(m[0].length))) unread.push({ file, line, why: 'part of this query is filled in at runtime' });
     } else {
       unread.push({ file, line, why: 'this looks like GraphQL but could not be parsed' });
     }
     // An unparsed block may hold a readable one further in, so only a parsed block is stepped over.
     if (def) { ranges.push([m.index, found.end]); START.lastIndex = found.end; }
+  }
+  for (const m of text.matchAll(SHORT)) {
+    if (ranges.some(([a, b]) => m.index >= a && m.index < b) || isCommented(text, m.index)) continue;
+    const line = lineAt(text, m.index), found = readBlock(text, m.index, true) || readBlock(text, m.index, false);
+    const def = found && parsed(file, found.raw);
+    // Other text can start with a brace too, so the caller keeps these only when `root` is a Shopify field.
+    if (def) { blocks.push({ file, line, def, raw: found.raw, short: true }); ranges.push([m.index, found.end]); }
+    if (!def || /[$#]\{/.test(found.raw)) unread.push({ file, line, root: m[1], why: def ? 'part of this query is filled in at runtime' : 'this looks like GraphQL but could not be parsed' });
   }
   return { blocks, unread, commented, ranges };
 }

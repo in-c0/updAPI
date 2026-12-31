@@ -53,10 +53,10 @@ summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var
 </div>
 <section id="out" aria-live="polite"></section>
 <h2>What this can miss</h2>
-<p>It finds queries written out in source files, in most languages. It does not see queries assembled at runtime, REST calls, webhook payloads, or changes in behaviour that leave the schema alone. It cannot read the values you send in variables, so it lists the ones to look at by hand. It leaves out node_modules, build folders and generated files.</p>
+<p>It finds queries written out in source files, in most languages. It does not see queries assembled at runtime or written with a query builder, REST calls, webhook payloads, or changes in behaviour that leave the schema alone. It cannot read the values you send in variables, so it lists the ones to look at by hand. It leaves out node_modules, build folders and generated files.</p>
 <p>Nothing is sent to a store, so results follow what Shopify publishes. In January 2026 <a href="https://community.shopify.dev/t/idempotency-directive-not-required-or-preventing-duplicate-inventoryadjustquantities-requests/28236">Shopify staff said</a> the key rule was reaching stores in batches, so a store may have accepted a call without one.</p>
 <details id="all"><summary>Every breaking change between these versions</summary><ul id="changes"></ul></details>
-<p class="soft">Schemas come from <a href="https://www.npmjs.com/package/@shopify/dev-mcp">@shopify/dev-mcp</a>, published by Shopify under the ISC licence. <a href="changes.json">Changes as JSON</a> · <a href="https://github.com/in-c0/updAPI/tree/main/shopify">Source</a> · <a href="https://github.com/in-c0/updAPI/issues">Report a wrong result</a>. Not affiliated with Shopify.</p>
+<p class="soft">Schemas come from <a href="https://www.npmjs.com/package/@shopify/dev-mcp">@shopify/dev-mcp</a>, published by Shopify under the ISC licence, in the version of 17 December 2026. <a href="changes.json">Changes as JSON</a> · <a href="https://github.com/in-c0/updAPI/tree/main/shopify">Source</a> · <a href="https://github.com/in-c0/updAPI/issues">Report a wrong result</a>. Not affiliated with Shopify.</p>
 </main>
 <script type="module" src="app.js"></script>
 </body>
