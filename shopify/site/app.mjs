@@ -1,0 +1,138 @@
+import { scan } from '../src/scan.mjs';
+import { APIS, loadPair, releasedAt, VERSIONS } from '../src/schemas.mjs';
+
+const $ = (id) => document.getElementById(id);
+const SOURCE = /\.(graphql|gql|[cm]?[jt]sx?|vue|svelte|astro|liquid|py|rb|erb|php|go|java|kt|cs|rs|ex|exs|swift|dart|scala|sh|json|ya?ml|toml|env)$/i;
+const IGNORED = /(^|\/)(node_modules|vendor|dist|build|\.git|\.next|\.cache|venv|\.venv|coverage)\//;
+// Generated schema copies contain every type name, not the app's own calls.
+const GENERATED = /(\.min\.js|\.lock|-lock\.json|\.d\.ts|schema\.(json|graphql)|\.schema\.json|(^|\/)admin\.types\.ts)$/i;
+const MAX = 2_000_000;
+
+const EXAMPLE = `# Example: a refund with no key, and a field removed in 2026-04.
+mutation Refund($input: RefundInput!) {
+  refundCreate(input: $input) {
+    userErrors { field message }
+  }
+}
+
+mutation SetOne {
+  inventorySetQuantities(input: {
+    name: "available", reason: "correction",
+    quantities: [{ inventoryItemId: "gid://shopify/InventoryItem/1", locationId: "gid://shopify/Location/1", quantity: 5, compareQuantity: 4 }]
+  }) @idempotent(key: "stock-1") { userErrors { message } }
+}`;
+
+const stable = VERSIONS.filter((v) => releasedAt(v) <= new Date());
+const option = (v) => new Option(stable.includes(v) ? v : `${v} (release candidate)`, v);
+VERSIONS.slice(0, -1).forEach((v) => $('from').add(option(v)));
+$('from').value = '2026-01';
+function fillTo(keep) {
+  $('to').replaceChildren(...VERSIONS.filter((v) => v > $('from').value).map(option));
+  $('to').value = keep && keep > $('from').value ? keep : stable.at(-1) > $('from').value ? stable.at(-1) : VERSIONS.at(-1);
+}
+fillTo();
+
+async function read(api, version) {
+  const res = await fetch(`schemas/${api}_${version}.json.gz`);
+  if (!res.ok) throw new Error(`Could not load the ${version} schema (${res.status}).`);
+  return new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).json();
+}
+
+const el = (tag, cls, ...kids) => { const n = document.createElement(tag); if (cls) n.className = cls; n.append(...kids); return n; };
+const where = (x) => el('code', '', `${x.file}:${x.line}`);
+const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+const list = (items, render) => el('ol', '', ...items.map((i) => el('li', '', ...render(i))));
+
+function show(r, from, to) {
+  const out = $('out');
+  out.replaceChildren();
+  const add = (...n) => out.append(...n);
+  if (!r.checked) {
+    add(el('h2', 'warn', 'No Shopify queries found'), el('p', '', r.unreadable.length
+      ? `${count(r.unreadable.length, 'block')} looked like GraphQL but could not be read.`
+      : `Read ${count(r.files, 'file')}. Nothing in them matched a query or mutation in Shopify's ${from} schema.`));
+  } else {
+    add(r.breaks.length
+      ? el('h2', 'bad', `${count(r.breaks.length, 'problem')} on ${to}`)
+      : el('h2', r.values.length ? 'warn' : 'ok', r.values.length ? `No query fails on ${to}, but check the values you send` : `Nothing found that breaks on ${to}`));
+    add(el('p', 'soft', `Checked ${count(r.checked, 'operation')} in ${count(r.files, 'file')}, ${from} to ${to}.`));
+    if (r.breaks.length) add(list(r.breaks, (b) => [where(b), el('br'), b.message, ...(b.reason ? [el('div', '', `Shopify: ${b.reason}`)] : []), el('div', 'soft', `${APIS[b.api]} API, ${b.operation}`)]));
+    if (r.values.length) add(el('h2', '', 'Check the values you send'), list(r.values, (v) => [
+      where(v), el('br'), ...(v.variable ? [`$${v.variable} accepts ${v.at.split('.')[0]}. `] : []), el('code', '', v.name), `: ${v.kind}.`,
+      ...(v.reason ? [el('div', '', v.reason)] : []),
+      v.uses && el('div', v.uses.length ? 'warn' : 'soft', v.uses.length ? `The name appears at ${v.uses.slice(0, 5).map((u) => `${u.file}:${u.line}`).join(', ')}${v.uses.length > 5 ? ` and ${v.uses.length - 5} more` : ''}.` : 'The name does not appear in the files checked.'),
+    ].filter(Boolean)));
+  }
+  if (r.alreadyInvalid) add(el('p', 'soft', `${count(r.alreadyInvalid, 'operation')} already ${r.alreadyInvalid === 1 ? 'has' : 'have'} errors on ${from}. Only new errors are listed. Check that ${from} is the version you use.`));
+  if (r.checked && r.unreadable.length) add(el('h2', '', 'Could not read'), list(r.unreadable, (u) => [where(u)]));
+  if (r.pins.length) {
+    const by = Object.groupBy(r.pins, (p) => p.version);
+    add(el('h2', '', 'Version strings in your files'), list(Object.keys(by).sort(), (v) => [el('code', '', v), ` ${by[v].slice(0, 5).map((p) => `${p.file}:${p.line}`).join(', ')}${by[v].length > 5 ? ` and ${by[v].length - 5} more` : ''}`]));
+  }
+  if (r.checked) {
+    const b = el('button', '', 'Download result as JSON');
+    b.onclick = () => {
+      const a = el('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ from, to, ...r }, null, 2)], { type: 'application/json' }));
+      a.download = `shopify-${from}-to-${to}.json`; a.click(); URL.revokeObjectURL(a.href);
+    };
+    add(el('div', 'row', b));
+  }
+}
+
+let last;
+async function run(files) {
+  last = files;
+  const from = $('from').value, to = $('to').value;
+  $('status').textContent = `Loading Shopify's ${from} and ${to} schemas`;
+  try {
+    const [pair, idempotent] = await Promise.all([loadPair(from, to, read), fetch('idempotent.json').then((r) => r.json())]);
+    if (last !== files || from !== $('from').value || to !== $('to').value) return;
+    show(scan(files, pair, idempotent, to), from, to);
+    $('status').textContent = '';
+  } catch (e) {
+    $('status').textContent = e.message;
+  }
+}
+
+async function readFiles(list) {
+  const wanted = list.filter(({ path, file }) => SOURCE.test(path) && !IGNORED.test(path.slice(path.indexOf('/'))) && !GENERATED.test(path) && file.size < MAX);
+  return Promise.all(wanted.map(async ({ path, file }) => ({ path, text: await file.text() })));
+}
+
+async function entries(entry, prefix = '') {
+  const path = prefix + entry.name;
+  if (entry.isFile) return [{ path, file: await new Promise((ok, no) => entry.file(ok, no)) }];
+  if (prefix && IGNORED.test(`${path}/`)) return [];
+  const reader = entry.createReader(), all = [];
+  for (;;) {
+    const batch = await new Promise((ok, no) => reader.readEntries(ok, no));
+    if (!batch.length) break;
+    for (const child of batch) all.push(...await entries(child, `${path}/`));
+  }
+  return all;
+}
+
+$('pick').onclick = () => $('folder').click();
+$('folder').onchange = async (e) => { await run(await readFiles([...e.target.files].map((file) => ({ path: file.webkitRelativePath, file })))); e.target.value = ''; };
+$('check').onclick = () => { if ($('paste').value.trim()) run([{ path: 'pasted', text: $('paste').value }]); else $('paste').focus(); };
+$('sample').onclick = () => { $('paste').value = EXAMPLE; run([{ path: 'pasted', text: EXAMPLE }]); };
+$('drop').ondragover = (e) => { e.preventDefault(); $('drop').classList.add('over'); };
+$('drop').ondragleave = () => $('drop').classList.remove('over');
+$('drop').ondrop = async (e) => {
+  e.preventDefault();
+  $('drop').classList.remove('over');
+  const roots = [...e.dataTransfer.items].map((i) => i.webkitGetAsEntry()).filter(Boolean);
+  run(await readFiles((await Promise.all(roots.map((r) => entries(r)))).flat()));
+};
+
+let changes;
+async function showChanges() {
+  if (!$('all').open) return;
+  changes ??= (await (await fetch('changes.json')).json()).changes;
+  const from = $('from').value, to = $('to').value;
+  $('changes').replaceChildren(...changes.filter((c) => c.from >= from && c.to <= to).map((c) => el('li', '', el('span', 'soft', `${c.to} ${APIS[c.api]} `), c.change)));
+}
+$('all').ontoggle = showChanges;
+$('from').onchange = () => { fillTo($('to').value); showChanges(); if (last) run(last); };
+$('to').onchange = () => { showChanges(); if (last) run(last); };

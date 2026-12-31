@@ -1,0 +1,14 @@
+{
+  "name": "updapi-shopify-version-check",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": { "graphql": "16.11.0" },
+  "devDependencies": {
+    "esbuild": "0.25.10"
+  }
+}
