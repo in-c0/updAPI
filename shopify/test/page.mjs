@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright-core';
 
+// The response headers of the release, so the page is tested under its own content policy.
+const HEADERS = Object.fromEntries(readFileSync(new URL('../dist/_headers', import.meta.url), 'utf8').split('\n').slice(1).filter(Boolean).map((l) => l.trim().split(/: (.*)/)));
 const TYPES = { html: 'text/html', js: 'text/javascript', json: 'application/json' };
 const GOOD = 'const a = `query Shop { shop { name } }`;';
 const NO_KEY = '`mutation R($i: RefundInput!) { refundCreate(input: $i) { userErrors { message } } }`';
@@ -17,7 +19,7 @@ before(async () => {
     const path = new URL(req.url, 'http://x').pathname.replace(/\/$/, '/index.html');
     try {
       const body = readFileSync(new URL(`../dist${path}`, import.meta.url));
-      res.writeHead(200, { 'content-type': TYPES[path.split('.').at(-1)] || 'application/octet-stream' }).end(body);
+      res.writeHead(200, { ...HEADERS, 'content-type': TYPES[path.split('.').at(-1)] || 'application/octet-stream' }).end(body);
     } catch { res.writeHead(404).end(); }
   });
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
@@ -38,42 +40,36 @@ for (const width of [390, 1280]) test(`a visitor's path at ${width} px`, async (
   const page = await browser.newPage({ viewport: { width, height: 844 } });
   const errors = [], sent = [];
   page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('request', (r) => { if (r.postData() || !r.url().startsWith(url)) sent.push(r.url()); });
-  const settled = () => page.waitForFunction(() => !/^(Loading|Reading)/.test(document.querySelector('#status').textContent) && (document.querySelector('#out h2') || document.querySelector('#status').textContent));
+  const settled = () => page.waitForFunction(() => !/^Reading/.test(document.querySelector('#status').textContent) && (document.querySelector('#out h2') || document.querySelector('#status').textContent));
   const title = async () => { await settled(); return page.locator('#out h2').first().innerText(); };
-  const paste = async (text) => { await page.fill('#paste', text); await page.click('#check'); return title(); };
 
   await page.goto(url);
-  assert.equal(await page.inputValue('#to'), '2026-10');
   await page.setInputFiles('#folder', join(app, 'good'));
-  assert.equal(await title(), 'Nothing found that breaks on 2026-10');
+  assert.equal(await title(), 'No call to list. This is not a pass.');
+  assert.match(await page.innerText('#out'), /None of the 17 names is written anywhere in what was read/);
+
   await page.setInputFiles('#folder', join(app, 'mixed'));
-  assert.match(await title(), /^1 problem on 2026-10$/);
+  assert.equal(await title(), '1 call written without an @idempotent key');
   const shown = await page.innerText('#out');
   assert.match(shown, /src\/view\.phtml:1/);
-  assert.match(shown, /Left out folders: mixed\/build/);
-  assert.match(shown, /Left out file types: .*\.md/);
+  assert.match(shown, /Folders: mixed\/build/);
+  assert.match(shown, /File types: .*\.md/);
 
   await page.click('#sample');
-  assert.match(await title(), /^3 problems on 2026-10/);
+  assert.equal(await title(), '1 call written without an @idempotent key');
+  assert.match(await page.innerText('#out'), /1 other place has one of the 17 names/);
+  // The answer is on the screen without scrolling.
+  const box = await page.locator('#out h2').first().boundingBox();
+  assert.ok(box.y >= 0 && box.y < 400, `heading at ${box.y}`);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${width}.png`, fullPage: true });
 
-  assert.match(await paste('query A { shop { shopPolicies { createdAt } } }'), /^Partly checked/);
-  assert.match(await paste('q = "query A(" + v + ") { shop { name } }"'), /^Not checked/);
-  assert.equal(await paste('query A { shop { name } }'), 'Nothing found that breaks on 2026-10');
-
-  // A green result must not stay when the next check fails.
-  await page.route('**/admin_2027-01*', (r) => r.abort());
-  await page.selectOption('#to', '2027-01');
-  await settled();
-  assert.equal(await page.innerText('#out'), '');
-  assert.match(await page.innerText('#status'), /^Nothing was checked/);
-  await page.selectOption('#to', '2026-10');
-  assert.match(await title(), /^Nothing found/);
+  // An older result must not stay when the next read fails.
   await page.evaluate(() => { File.prototype.text = () => Promise.reject(new Error('no')); });
-  await page.setInputFiles('#folder', join(app, 'good'));
-  await settled();
-  assert.doesNotMatch(await page.innerText('#out'), /Nothing found/);
-  assert.match(await page.innerText('#out'), /could not read these files\s+good\/src\/a\.js/i);
+  await page.setInputFiles('#folder', join(app, 'mixed'));
+  assert.equal(await title(), 'No call to list. This is not a pass.');
+  assert.match(await page.innerText('#out'), /could not open: .*mixed\/src\/a\.js/);
 
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   assert.deepEqual(errors, []);

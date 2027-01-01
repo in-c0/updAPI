@@ -1,0 +1,7 @@
+{
+  // Static files only, no Worker code. updapi.org is connected with ops/domains.mjs in combinatory-venture-farming.
+  "name": "updapi",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": true,
+  "assets": { "directory": "./dist" }
+}

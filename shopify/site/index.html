@@ -3,10 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Shopify API version check: which GraphQL queries break?</title>
-<meta name="description" content="Compare your app's GraphQL queries with the next Shopify API version. Lists the file and line of the ones that stop working, and names what it could not read. Your code stays in your browser.">
+<title>Shopify: "The @idempotent directive is required for this mutation but was not provided"</title>
+<meta name="description" content="What the Shopify error means, how to add the key, and a tool that lists the file and line of refund and inventory calls written without one. Your code stays in your browser.">
+<link rel="canonical" href="https://updapi.org/">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='%230b57a4'/><path d='M4 4v5a4 4 0 0 0 8 0V4' fill='none' stroke='white' stroke-width='2'/></svg>">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#fbfbfa,#161716);--ink:light-dark(#1b1d1c,#e9ebe9);--soft:light-dark(#5b615e,#a3aaa6);--line:light-dark(#d9dcda,#343836);--bad:light-dark(#a8261c,#ff8d80);--warn:light-dark(#805300,#eebb5c);--ok:light-dark(#17663d,#74d19d);--key:light-dark(#0b57a4,#8cc1ff)}
+:root{color-scheme:light dark;--bg:light-dark(#fbfbfa,#161716);--ink:light-dark(#1b1d1c,#e9ebe9);--soft:light-dark(#5b615e,#a3aaa6);--line:light-dark(#d9dcda,#343836);--bad:light-dark(#a8261c,#ff8d80);--warn:light-dark(#805300,#eebb5c);--key:light-dark(#0b57a4,#8cc1ff)}
 *{box-sizing:border-box}
 body{margin:0;overflow-wrap:anywhere;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
 main{max-width:860px;margin:0 auto;padding:28px 18px 64px}
@@ -15,9 +17,7 @@ h2{font-size:1.1rem;margin:32px 0 8px}
 p{margin:0 0 12px;max-width:66ch}
 .soft{color:var(--soft)}
 a{color:var(--key)}
-fieldset{border:0;padding:0;margin:20px 0 12px;display:flex;gap:16px;flex-wrap:wrap}
-select,button,textarea{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:9px 12px;min-height:44px}
-label span{display:block;font-size:.875rem;color:var(--soft)}
+button,textarea{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:9px 12px;min-height:44px}
 textarea{width:100%;min-height:150px;font:14px/1.5 ui-monospace,monospace;display:block}
 #drop.over textarea{outline:2px solid var(--key)}
 .row{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0}
@@ -28,22 +28,19 @@ button.main{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 ol,ul{list-style:none;padding:0;margin:0}
 li{border-top:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere}
 code{font:14px/1.5 ui-monospace,monospace}
-.bad{color:var(--bad)}.warn{color:var(--warn)}.ok{color:var(--ok)}
-summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--key)}
+.bad{color:var(--bad)}.warn{color:var(--warn)}
+pre{margin:0 0 12px;padding:12px;border:1px solid var(--line);border-radius:6px;white-space:pre-wrap;font:14px/1.5 ui-monospace,monospace}
+pre b{color:var(--key);font-weight:600}
+#out h2{scroll-margin-top:12px;outline:none}
 </style>
 </head>
 <body>
 <main>
-<h1>Which of your Shopify GraphQL queries stop working in the next API version?</h1>
-<p>Choose your app's folder or paste a query. Each one is checked against both versions of Shopify's schema, and you get the file and line of what breaks. What it could not read is listed too. Your code stays in this browser tab.</p>
-<p>It also checks a rule that GraphQL validation does not catch: refunds and stock changes <a href="https://shopify.dev/changelog/posts/making-idempotency-mandatory-for-inventory-adjustments-and-refund-mutations">need an <code>@idempotent</code> key</a>. Shopify's changelog says from 2026-04. Its <a href="https://shopify.dev/docs/api/admin-graphql/2026-07/mutations/refundCreate">current reference</a> says from 2026-07. This page counts a missing key as a problem from 2026-07 and as something to check on 2026-04.</p>
-<fieldset>
-<label><span>Version you use now</span><select id="from"></select></label>
-<label><span>Version you are moving to</span><select id="to"></select></label>
-</fieldset>
+<h1>Find the Shopify calls written without an @idempotent key</h1>
+<p>If Shopify answers "The @idempotent directive is required for this mutation but was not provided", a refund or inventory call in your app has no key. Choose the app's folder to list those calls by file and line. Your code stays in this browser tab.</p>
 <p id="status" class="soft"></p>
 <div id="drop">
-<textarea id="paste" aria-label="Paste a GraphQL query or a source file" placeholder="Paste a query or a source file, or drop a folder here" spellcheck="false"></textarea>
+<textarea id="paste" aria-label="Paste a GraphQL mutation or a source file" placeholder="Paste a mutation or a source file, or drop a folder here" spellcheck="false"></textarea>
 </div>
 <div class="row">
 <button class="main" id="pick">Choose app folder</button>
@@ -52,12 +49,26 @@ summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var
 <input id="folder" type="file" webkitdirectory multiple hidden>
 </div>
 <section id="out" aria-live="polite"></section>
-<h2>What this can miss</h2>
-<p>It says that nothing was found only when everything that looks like a Shopify query in the files it reads was parsed and matched to a schema. Otherwise it says "Partly checked" and lists the rest: queries joined from pieces, filled in at runtime or written with a query builder, and calls to other GraphQL services.</p>
-<p>It does not look at REST calls, webhook payloads or changes in behaviour that leave the schema alone. It cannot read the values you send in variables, so it lists the ones to look at by hand. Folders and files it leaves out are named in the result.</p>
-<p>Nothing is sent to a store, so results follow what Shopify publishes. In January 2026 <a href="https://community.shopify.dev/t/idempotency-directive-not-required-or-preventing-duplicate-inventoryadjustquantities-requests/28236">Shopify staff said</a> the key rule was reaching stores in batches, so a store may have accepted a call without one.</p>
-<details id="all"><summary>Every breaking change between these versions</summary><ul id="changes"></ul></details>
-<p class="soft">Schemas come from <a href="https://www.npmjs.com/package/@shopify/dev-mcp">@shopify/dev-mcp</a>, published by Shopify under the ISC licence. 2025-10 is from the package of 17 November 2025, the others from 17 December 2026, when 2027-01 was still a release candidate. <a href="changes.json">Changes as JSON</a> · <a href="https://github.com/in-c0/updAPI/tree/main/shopify">Source</a> · <a href="https://github.com/in-c0/updAPI/issues">Report a wrong result</a>. Not affiliated with Shopify.</p>
+<h2>How to add the key</h2>
+<p>Put the directive after the arguments and pass the key as a variable.</p>
+<pre>mutation Refund($input: RefundInput!, <b>$key: String!</b>) {
+  refundCreate(input: $input) <b>@idempotent(key: $key)</b> {
+    userErrors { field message }
+  }
+}</pre>
+<p>Make the key once for each refund or stock change, save it, and send the same key when you retry. A new key on every attempt removes the error but lets a retry run twice. Shopify <a href="https://shopify.dev/docs/api/usage/idempotent-requests">recommends a random UUID</a>.</p>
+<h2>What this does not tell you</h2>
+<p>It never says that your app is fine. It lists a call only when it could read the whole mutation and that call has no <code>@idempotent</code>. Every other place that has one of the 17 names is listed for you to read.</p>
+<ul>
+<li>It reads code as written. If your app adds the key while it runs, a listed call may be fine.</li>
+<li>It cannot see a name that is put together from parts, or anything in a file it leaves out. The result names what was left out.</li>
+<li>It does not check <code>changeFromQuantity</code>, which inventory calls <a href="https://shopify.dev/changelog/posts/making-changefromquantity-field-required">also need</a>, or any other change between versions.</li>
+<li>It does not know your API version and sends nothing to a store.</li>
+</ul>
+<h2>Which calls need it, and from when</h2>
+<p id="mutations"></p>
+<p>Shopify's <a href="https://shopify.dev/changelog/making-idempotency-mandatory-for-inventory-adjustments-and-refund-mutations">changelog</a> says from API version 2026-04. Its <a href="https://shopify.dev/docs/api/admin-graphql/latest/mutations/refundCreate">reference for refundCreate</a> says from 2026-07.</p>
+<p class="soft"><a href="https://github.com/in-c0/updAPI/tree/main/shopify">Source</a> · <a href="https://github.com/in-c0/updAPI/issues">Report a wrong result</a>. Not affiliated with Shopify.</p>
 </main>
 <script type="module" src="app.js"></script>
 </body>
