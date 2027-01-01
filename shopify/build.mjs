@@ -4,11 +4,11 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { build } from 'esbuild';
 import { buildClientSchema, findBreakingChanges } from 'graphql';
-import { APIS, VERSIONS } from './src/schemas.mjs';
+import { APIS, packageFor as source, VERSIONS } from './src/schemas.mjs';
 
 const here = (p) => new URL(p, import.meta.url).pathname;
 const FILE = { admin: 'admin', storefront: 'storefront-graphql', customer: 'customer' };
-const packageFor = (v) => `@shopify/dev-mcp@${v < '2026-01' ? '1.5.0' : '1.19.8'}`;
+const packageFor = (v) => `@shopify/dev-mcp@${source(v).version}`;
 
 // Only the schema files are needed, so the package is unpacked, not installed.
 function unpack(pkg) {

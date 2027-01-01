@@ -32,16 +32,21 @@ function hasKey(call, raw) {
   const key = call.directives.find((d) => d.name.value === 'idempotent')?.arguments.find((a) => a.name.value === 'key')?.value;
   if (!key || key.kind === Kind.NULL) return false;
   // A key such as "${id}" is blank once its filled-in part is removed for parsing.
-  return key.kind !== Kind.STRING || key.value.trim() !== '' || /[$#]\{/.test(raw.slice(key.loc.start, key.loc.end));
+  return key.kind !== Kind.STRING || key.value.trim() !== '' || /\{/.test(raw.slice(key.loc.start, key.loc.end));
 }
 
 /** Is something filled in between this call's arguments and its selection, where a directive would go? */
-function directiveFilledIn(raw, name, nth) {
+function directiveFilledIn({ blanked, raw: text, doubled }, name, nth) {
+  // `blanked` has no comments; with doubled braces a filled-in value is only visible in the text itself.
+  const raw = doubled ? text : blanked;
   const start = [...raw.matchAll(new RegExp(`(?<!\\w)${name}(?!\\w)`, 'g'))][nth]?.index;
   if (start === undefined) return false;
   let depth = 0;
   for (let i = start + name.length; i < raw.length; i++) {
-    if ((raw[i] === '$' || raw[i] === '#') && raw[i + 1] === '{') {
+    if (doubled && raw[i] === '{' && raw[i + 1] !== '{') {
+      if (depth === 0) return true;
+      i = raw.indexOf('}', i);
+    } else if ((raw[i] === '$' || raw[i] === '#') && raw[i + 1] === '{') {
       if (depth === 0) return true;
       i = interpolationEnd(raw, i);
     } else if (raw[i] === '(') depth++;
@@ -71,7 +76,7 @@ function find(value, type, typeName, out) {
   return out;
 }
 
-/** Returns { breaks, checks, unread } for one block. `uses(name)` lists where a name appears outside comments. */
+/** Returns { breaks, checks, unread } for one block. `uses(name)` lists where a name appears, without what looks commented out unless asked. */
 export function runtimeRules(block, idempotent, schema, to, uses) {
   const breaks = [], checks = [], unread = [], seen = {};
   const agreed = to >= SOURCES_AGREE_FROM;
@@ -81,7 +86,7 @@ export function runtimeRules(block, idempotent, schema, to, uses) {
     const where = at(block, call);
 
     if (idempotent[name] <= to && !hasKey(call, block.raw)) {
-      if (directiveFilledIn(block.raw, name, nth)) unread.push({ ...where, why: `the directive on ${name} is filled in at runtime, so its @idempotent key could not be checked` });
+      if (directiveFilledIn(block, name, nth)) unread.push({ ...where, why: `the directive on ${name} is filled in at runtime, so its @idempotent key could not be checked` });
       else if (agreed) breaks.push({ ...where, kind: 'runtime', message: `${name} has no @idempotent key. Shopify requires one on ${to}, and validation does not catch it.` });
       else checks.push({ ...where, at: `${name}.@idempotent`, text: `${name} has no @idempotent key. ${DISPUTED}` });
     }
@@ -98,7 +103,7 @@ export function runtimeRules(block, idempotent, schema, to, uses) {
       else checks.push({ ...at(block, o), at: `${typeName}.changeFromQuantity`, text: `${text} ${DISPUTED}` });
     }
     // On this mutation the quantity is optional, so it only matters when the app adjusts stock with it.
-    if (name === 'productVariantsBulkUpdate' && !uses('quantityAdjustments').length) continue;
+    if (name === 'productVariantsBulkUpdate' && !uses('quantityAdjustments', true).length) continue;
     if (out.variables.length) {
       checks.push({
         ...where, at: `${typeName}.changeFromQuantity`, uses: uses('changeFromQuantity'),

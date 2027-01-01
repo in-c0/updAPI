@@ -210,3 +210,71 @@ test('a key filled in at runtime inside quotes counts as a key', () => {
   assert.equal(keyed('${id}'), 0);
   assert.equal(keyed('  '), 1);
 });
+
+// Every way of writing a query that an earlier version passed over. Each holds a call that breaks.
+const LEGACY = 'deliveryProfiles(first: 1) { nodes { legacyMode } }';
+const DOUBLED = LEGACY.replace(/[{}]/g, '$&$&');
+const BROKEN = {
+  'an escaped line break before the keyword': `q = "\\nquery { ${LEGACY} }"`,
+  'JSON with an escaped line break': `{"query":"fragment F on Shop { name }\\nquery A { ${LEGACY} }"}`,
+  'an f-string with a filled-in name': `q = f"query {op} {{ ${DOUBLED} }}"`,
+  'an f-string with filled-in variables': `q = f"query A({vars}) {{ ${DOUBLED} }}"`,
+  'variables joined in': `q = "query A(" + vars + ") { ${LEGACY} }"`,
+  'a comment after the name': `q = \`query A # list\n{ ${LEGACY} }\``,
+  'a filled-in fragment before a bare query': `q = \`\${F}\n{ ${LEGACY} }\``,
+  'a fragment before a bare query': `q = \`fragment F on Shop { name }\n{ ${LEGACY} }\``,
+  'a private method': `class A {\n  #refund(i) { return this.gql(\`${NO_KEY}\`) }\n}`,
+  'a typed private field': `class A {\n  #refund: string = \`${NO_KEY}\`;\n}`,
+  'a generator method': `class A {\n  *refund(i) { yield gql(\`${NO_KEY}\`) }\n}`,
+  'code after the end of a block comment': `/*\n doc\n */ const q = \`${NO_KEY}\``,
+  'a PHP attribute': `#[Pure] function q() { return '${NO_KEY}'; }`,
+  'a line-comment prefix': `// ${NO_KEY}`,
+  'a comment prefix on every line': `# query A {\n#   ${LEGACY}\n# }`,
+  'a selection kept as text': `const fields = \`${LEGACY}\``,
+  'a piece with no root field': 'const fields = `id nodes { legacyMode }`',
+  'a fragment nothing uses': '`fragment P on DeliveryProfile { id legacyMode }`',
+  'a typed query builder': 'client.query({ deliveryProfiles: [{ first: 1 }, { nodes: { legacyMode: true } }] })',
+  'a compiled document': '{"kind":"Document","definitions":[{"kind":"Field","name":{"kind":"Name","value":"refundCreate"}}]}',
+};
+for (const [what, text] of Object.entries(BROKEN)) test(`${what} is never an all-clear`, () => {
+  const r = run('a.js', `const a = \`${SHOP}\`;\n${text}`);
+  assert.equal(r.clear, false);
+  assert.ok(r.breaks.length || r.unread.length || r.commented.length);
+});
+
+test('code that only mentions the same names is clear', () => {
+  for (const text of [
+    'class A {\n  async refundCreate(input) { return this.send(input) }\n}\nawait api.refundCreate(input);\nrefundCreate({ id });',
+    'function f() { return { id, name } }\nconst products = [{ id: 1 }, { id: 2 }];\nfor (const node of nodes) { go(node) }',
+    'log("query failed (" + code + ")"); log("call refundCreate(input) to refund")',
+  ]) assert.equal(run('a.js', `const a = \`${SHOP}\`;\n${text}`).clear, true, text);
+});
+
+test('two different fragments with one name are never guessed between', () => {
+  const r = scanAll([
+    { path: 'a.js', text: '`fragment P on DeliveryProfile { id }`' },
+    { path: 'b.js', text: '`fragment P on DeliveryProfile { id legacyMode }`' },
+    { path: 'c.js', text: 'import { P } from "./b"; `query B { deliveryProfiles(first: 1) { nodes { ...P } } }`' },
+  ]);
+  assert.deepEqual(r.breaks.map((b) => b.file), ['b.js']);
+  assert.match(r.unread[0].why, /different fragments named P/);
+});
+
+test('a field in neither schema is never an all-clear', async () => {
+  const late = await loadPair('2026-07', '2026-10', read);
+  const r = scan([{ path: 'a.js', text: `\`${SHOP}\`; \`mutation A($i: InventorySetScheduledChangesInput!) { inventorySetScheduledChanges(input: $i) @idempotent(key: "k") { userErrors { message } } }\`` }], late, idempotent, '2026-10');
+  assert.deepEqual([r.clear, r.notShopify.length], [false, 1]);
+});
+
+test('a field that returns something else is listed', () => {
+  const date = run('a.graphql', 'query A { shop { shopPolicies { createdAt } } }');
+  assert.match(date.values[0].text, /ShopPolicy\.createdAt changes type from Date! to DateTime!/);
+  assert.equal(date.clear, false);
+  assert.match(run('a.graphql', 'mutation A { fulfillmentOrderCancel(id: "1") { userErrors { field message } } }').values[0].text, /userErrors changes type/);
+});
+
+test('an enum that returns fewer values is listed', async () => {
+  const next = await loadPair('2026-10', '2027-01', read);
+  const r = scan([{ path: 'a.graphql', text: 'query B { metaobjectDefinitions(first: 1) { nodes { access { admin } } } }' }], next, idempotent, '2027-01');
+  assert.match(r.values[0].text, /no longer returns/);
+});
