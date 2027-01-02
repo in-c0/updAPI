@@ -15,7 +15,7 @@ It gives two lists and no verdict:
 - **Calls without a key:** `graphql-js` parsed the whole mutation, and the call has a selection and no `@idempotent`. Anything that could hide a key, such as a filled-in value next to the call, keeps it off this list.
 - **Places to read yourself:** every other place one of the 17 names is written. This is a text search and says nothing about the key.
 
-It does not see names put together from parts, files it leaves out (named in the result), or a key that is added while the app runs. It does not compare API versions and does not check `changeFromQuantity`.
+It does not see names inside longer ones (`refundCreateMutation`), names spelled another way (`refund_create`) or put together from parts, files it leaves out (named in the result), or a key that is added while the app runs. It does not compare API versions and does not check `changeFromQuantity`.
 
 Shopify's sources disagree on the first version: the changelog says 2026-04, the reference for `refundCreate` says 2026-07.
 

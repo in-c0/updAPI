@@ -38,8 +38,8 @@ function hideInterpolations(text) {
 const READINGS = [
   hideInterpolations,
   (s) => hideInterpolations(s).replace(/\\n/g, ' \n').replace(/\\(["$rt])/g, (_, c) => (/[rt]/.test(c) ? '  ' : ` ${c}`)),
-  // Python f-strings and similar: {{ is a brace, {x} is a filled-in value.
-  (s) => s.replace(/\{\{|\}\}|\{[^{}]*\}/g, (m) => (m === '{{' ? '{ ' : m === '}}' ? ' }' : hide(m))),
+  // Python f-strings and similar: {{ is a brace, {x} is a filled-in value. Only when the operation itself opens with {{.
+  (s) => !/^[^{(]*(?:\([^)]*\)[^{(]*)?\{\{/.test(s) ? '' : s.replace(/\{\{|\}\}|\{[^{}]*\}/g, (m) => (m === '{{' ? '{ ' : m === '}}' ? ' }' : hide(m))),
 ];
 
 /** The operation or fragment at the start of `text`, or null when any of it is not GraphQL. */
@@ -61,10 +61,11 @@ function definition(text) {
   } catch { return null; }
 }
 
+/** A directive whose name is partly filled in may be the key, so the call is left out. */
 function withoutKey(def) {
   const onMutation = def.kind === Kind.OPERATION_DEFINITION ? def.operation === 'mutation' : def.typeCondition.name.value === 'Mutation';
   const fields = (set) => set.selections.flatMap((s) => (s.kind === Kind.FIELD ? [s] : s.kind === Kind.INLINE_FRAGMENT ? fields(s.selectionSet) : []));
-  return onMutation ? fields(def.selectionSet).filter((f) => MUTATIONS.includes(f.name.value) && f.selectionSet && !f.directives.some((d) => d.name.value === 'idempotent')) : [];
+  return onMutation ? fields(def.selectionSet).filter((f) => MUTATIONS.includes(f.name.value) && f.selectionSet && !f.directives.some((d) => /^idempotent|__/.test(d.name.value))) : [];
 }
 
 function looksCommented(text, index) {

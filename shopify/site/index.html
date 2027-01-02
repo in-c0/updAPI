@@ -61,8 +61,8 @@ pre b{color:var(--key);font-weight:600}
 <p>It never says that your app is fine. It lists a call only when it could read the whole mutation and that call has no <code>@idempotent</code>. Every other place that has one of the 17 names is listed for you to read.</p>
 <ul>
 <li>It reads code as written. If your app adds the key while it runs, a listed call may be fine.</li>
-<li>It cannot see a name that is put together from parts, or anything in a file it leaves out. The result names what was left out.</li>
-<li>It does not check <code>changeFromQuantity</code>, which inventory calls <a href="https://shopify.dev/changelog/posts/making-changefromquantity-field-required">also need</a>, or any other change between versions.</li>
+<li>It looks for the 17 names as Shopify writes them. A name inside a longer one, such as <code>refundCreateMutation</code>, one spelled another way, such as <code>refund_create</code>, or one put together from parts is in neither list. Nor is anything in a file it leaves out. The result names what was left out.</li>
+<li>It does not check <code>changeFromQuantity</code>, which <a href="https://shopify.dev/changelog/posts/making-changefromquantity-field-required">some stock changes also need</a>, or any other change between versions.</li>
 <li>It does not know your API version and sends nothing to a store.</li>
 </ul>
 <h2>Which calls need it, and from when</h2>
